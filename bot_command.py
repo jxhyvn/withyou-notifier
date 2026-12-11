@@ -45,6 +45,14 @@ def extract_work_time(detail: str) -> str:
     return parts[1] if len(parts) > 1 else "시간미기재"
 
 
+def extract_role_name(detail: str) -> str:
+    before_time = TIME_RE.split(detail)[0].strip(" /|-")
+    if before_time:
+        return re.sub(r"\s+", " ", before_time)
+    first_part = detail.split("/")[0].strip()
+    return re.sub(r"\s+", " ", first_part) if first_part else TARGET_KEYWORD
+
+
 def fetch_jobs():
     resp = requests.get(URL, headers=HEADERS, timeout=30)
     resp.raise_for_status()
@@ -62,8 +70,9 @@ def fetch_jobs():
         detail = detail.strip()
         hotel = hotel.strip()
         count = f"{count.strip()}명"
-        work_time = extract_work_time(detail)
-        display_line = f"{hotel} - {TARGET_KEYWORD}/{work_time}/{count}"
+        work_time = extract_role_name_time = extract_work_time(detail)
+        role_name = extract_role_name(detail)
+        display_line = f"{hotel} - {role_name}/{work_time}/{count}"
 
         jobs.append({
             "key": f"{date}|{display_line}",
