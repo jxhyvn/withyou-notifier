@@ -2,11 +2,11 @@ name: withyou-check
 
 on:
   schedule:
-    - cron: "*/5 * * * *"   # 5분마다 실행 시도
-  workflow_dispatch:          # Actions 탭에서 수동 실행 버튼 활성화
+    - cron: "*/5 * * * *" # 5분마다 실행 시도
+  workflow_dispatch: # Actions 탭에서 수동 실행 버튼 활성화
 
 permissions:
-  contents: write             # seen.json 커밋/푸시 허용
+  contents: write # seen.json 커밋/푸시 허용
 
 jobs:
   check:
@@ -29,7 +29,7 @@ jobs:
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: python withyou_gh.py
 
-     - name: Save state
+      - name: Save state
         run: |
           if [ -n "$(git status --porcelain)" ]; then
             git config user.name "github-actions[bot]"
