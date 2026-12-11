@@ -10,7 +10,7 @@ URL = "https://www.with-you.kr/day.php?fs_area=&fs_hotel=45&frdate=&todate=&stx=
 TG_TOKEN = os.environ["TG_TOKEN"]
 TG_CHAT_ID = os.environ["TG_CHAT_ID"]
 STATE_FILE = Path("seen.json")
-KEYWORDS = []      # 예: ["그랜드하얏트", "연회서빙"] (비우면 전체 공고 대상)
+KEYWORDS = []      # 예: ["홀서빙", "조리부"] (비우면 전체 공고 대상)
 MAX_SHOW = 30      # 한 번의 텔레그램 메시지에 표시할 최대 공고 수
 
 HEADERS = {
@@ -22,12 +22,15 @@ HEADERS = {
     "Accept-Language": "ko-KR,ko;q=0.9",
 }
 
-# day.php 실제 공고 텍스트 구조에 맞춰 조정해야 할 정규식
+# 실제 텍스트 구조:
+# 날짜(YYYY-MM-DD) + 공고내용 + 인원(N명) + 호텔명 + 시급(14000원) + 마일리지(500P)
 ROW_RE = re.compile(
-    r"(\d{4}-\d{2}-\d{2})(?:\s*\([월화수목금토일]\))?\s+"
+    r"(\d{4}-\d{2}-\d{2})\s+"
     r"(.+?)\s+"
-    r"([\d,]+\s*\([^)]*\))\s+"
-    r"(\d+)\s+(\d+)\s*명"
+    r"(\d+)\s*명\s+"
+    r"(.+?)\s+"
+    r"([\d,]+원)\s+"
+    r"(\d+P)"
 )
 
 
@@ -44,14 +47,21 @@ def fetch_jobs():
     text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
 
     jobs = []
-    for date, title, wage, mileage, count in ROW_RE.findall(text):
+    for date, detail, count, hotel, wage, mileage in ROW_RE.findall(text):
+        date = date.strip()
+        detail = detail.strip()
+        hotel = hotel.strip()
+        count = count.strip()
+        wage = wage.strip()
+        mileage = mileage.strip()
+        title = f"{hotel} - {detail}" if hotel else detail
         jobs.append({
-            "key": f"{date}|{title.strip()}",
-            "date": date.strip(),
-            "title": title.strip(),
-            "wage": wage.strip(),
-            "mileage": mileage.strip(),
-            "count": count.strip(),
+            "key": f"{date}|{title}|{wage}|{count}",
+            "date": date,
+            "title": title,
+            "wage": wage,
+            "mileage": mileage,
+            "count": count,
         })
 
     if not jobs:
@@ -86,7 +96,7 @@ def format_jobs(jobs: list[dict]) -> str:
         lines.extend([
             f"📅 {job['date']}",
             f"   {job['title']}",
-            f"   💰 {job['wage']} / 👥 {job['count']}명",
+            f"   💰 {job['wage']} ({job['mileage']}) / 👥 {job['count']}명",
             "",
         ])
     if len(jobs) > MAX_SHOW:
