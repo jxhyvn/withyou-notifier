@@ -10,8 +10,10 @@ URL = "https://www.with-you.kr/day.php?fs_area=&fs_hotel=45&frdate=&todate=&stx=
 TG_TOKEN = os.environ["TG_TOKEN"]
 TG_CHAT_ID = os.environ["TG_CHAT_ID"]
 STATE_FILE = Path("seen.json")
-KEYWORDS = []      # 예: ["홀서빙", "조리부"] (비우면 전체 공고 대상)
-MAX_SHOW = 30      # 한 번의 텔레그램 메시지에 표시할 최대 공고 수
+
+# 이 조건이 포함된 공고만 알림 발송
+TARGET_KEYWORD = "에볼루션(뷔페) 홀서빙"
+MAX_SHOW = 30
 
 HEADERS = {
     "User-Agent": (
@@ -22,8 +24,6 @@ HEADERS = {
     "Accept-Language": "ko-KR,ko;q=0.9",
 }
 
-# 실제 텍스트 구조:
-# 날짜(YYYY-MM-DD) + 공고내용 + 인원(N명) + 호텔명 + 시급(14000원) + 마일리지(500P)
 ROW_RE = re.compile(
     r"(\d{4}-\d{2}-\d{2})\s+"
     r"(.+?)\s+"
@@ -32,6 +32,16 @@ ROW_RE = re.compile(
     r"([\d,]+원)\s+"
     r"(\d+P)"
 )
+
+TIME_RE = re.compile(r"\b\d{1,2}:\d{2}\s*~\s*\d{1,2}:\d{2}\b")
+
+
+def extract_work_time(detail: str) -> str:
+    match = TIME_RE.search(detail)
+    if match:
+        return re.sub(r"\s+", "", match.group(0))
+    parts = [p.strip() for p in detail.split("/") if p.strip()]
+    return parts[1] if len(parts) > 1 else "시간미기재"
 
 
 def fetch_jobs():
@@ -51,17 +61,15 @@ def fetch_jobs():
         date = date.strip()
         detail = detail.strip()
         hotel = hotel.strip()
-        count = count.strip()
-        wage = wage.strip()
-        mileage = mileage.strip()
-        title = f"{hotel} - {detail}" if hotel else detail
+        count = f"{count.strip()}명"
+        work_time = extract_work_time(detail)
+        display_line = f"{hotel} - {TARGET_KEYWORD}/{work_time}/{count}"
+
         jobs.append({
-            "key": f"{date}|{title}|{wage}|{count}",
+            "key": f"{date}|{display_line}",
             "date": date,
-            "title": title,
-            "wage": wage,
-            "mileage": mileage,
-            "count": count,
+            "detail": detail,
+            "display_line": display_line,
         })
 
     if not jobs:
@@ -84,10 +92,8 @@ def send_telegram(message: str):
         res.raise_for_status()
 
 
-def matches_keywords(job: dict) -> bool:
-    if not KEYWORDS:
-        return True
-    return any(kw in job["title"] for kw in KEYWORDS)
+def matches_target(job: dict) -> bool:
+    return TARGET_KEYWORD in job["detail"]
 
 
 def format_jobs(jobs: list[dict]) -> str:
@@ -95,8 +101,7 @@ def format_jobs(jobs: list[dict]) -> str:
     for job in jobs[:MAX_SHOW]:
         lines.extend([
             f"📅 {job['date']}",
-            f"   {job['title']}",
-            f"   💰 {job['wage']} ({job['mileage']}) / 👥 {job['count']}명",
+            f"   {job['display_line']}",
             "",
         ])
     if len(jobs) > MAX_SHOW:
@@ -134,14 +139,14 @@ def main():
         return
 
     seen = load_seen()
-    new_jobs = [j for j in jobs if j["key"] not in seen and matches_keywords(j)]
+    new_jobs = [j for j in jobs if j["key"] not in seen and matches_target(j)]
 
     if new_jobs:
-        new_jobs.sort(key=lambda j: (j["date"], j["title"]))
+        new_jobs.sort(key=lambda j: (j["date"], j["display_line"]))
         send_telegram(format_jobs(new_jobs))
         print(f"새 공고 {len(new_jobs)}건 텔레그램 발송 완료")
     else:
-        print("새 공고 없음")
+        print("조건에 맞는 새 공고 없음")
 
     if current_keys - seen:
         save_seen(seen | current_keys)
