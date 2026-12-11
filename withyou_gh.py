@@ -6,7 +6,7 @@ from pathlib import Path
 import requests
 from bs4 import BeautifulSoup
 
-URL = "https://www.with-you.kr/?fs_area=&fs_hotel=45&frdate=&todate=&stx="
+URL = "https://www.with-you.kr/day.php?fs_area=&fs_hotel=45&frdate=&todate=&stx="
 TG_TOKEN = os.environ["TG_TOKEN"]
 TG_CHAT_ID = os.environ["TG_CHAT_ID"]
 STATE_FILE = Path("seen.json")
@@ -22,8 +22,7 @@ HEADERS = {
     "Accept-Language": "ko-KR,ko;q=0.9",
 }
 
-# 예시 패턴: 날짜 / 공고명 / 시급(괄호 포함) / 마일리지 / 모집인원
-# 실제 페이지 텍스트 구조가 다르면 이 정규식을 사이트 출력에 맞게 수정해야 합니다.
+# day.php 실제 공고 텍스트 구조에 맞춰 조정해야 할 정규식
 ROW_RE = re.compile(
     r"(\d{4}-\d{2}-\d{2})(?:\s*\([월화수목금토일]\))?\s+"
     r"(.+?)\s+"
@@ -56,7 +55,7 @@ def fetch_jobs():
         })
 
     if not jobs:
-        print("페이지 텍스트 뒷부분:", text[1500:4500])
+        print("페이지 텍스트 뒷부분:", text[1000:4500])
     return jobs
 
 
@@ -113,7 +112,7 @@ def save_seen(seen: set[str]):
 def main():
     jobs = fetch_jobs()
     if not jobs:
-        print("페이지 텍스트 뒷부분:", text[1500:4500])
+        print("파싱된 공고 0건 - 페이지 텍스트 뒷부분과 ROW_RE 패턴 확인 필요")
         raise SystemExit(1)
 
     print(f"파싱된 공고 {len(jobs)}건")
