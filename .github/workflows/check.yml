@@ -31,11 +31,15 @@ jobs:
 
       - name: Save state
         run: |
-          if [ -n "$(git status --porcelain)" ]; then
+        if [ -n "$(git status --porcelain)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git pull --rebase origin main
-            git add -A
+            git add seen.json
             git commit -m "chore: update seen.json"
-            git push || (git pull --rebase origin main && git push)
+            git push origin HEAD:main || (
+              git fetch origin main &&
+              git reset --soft origin/main &&
+              git commit -m "chore: update seen.json" &&
+              git push origin HEAD:main
+            )
           fi
