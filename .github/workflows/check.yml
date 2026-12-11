@@ -1,0 +1,40 @@
+name: withyou-check
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # 15분마다 실행 (UTC 기준이므로 한국 시간과 무관하게 15분 간격 동작)
+  workflow_dispatch:          # Actions 탭에서 수동 실행 버튼 활성화
+
+permissions:
+  contents: write             # seen.json 커밋/푸시 허용
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests beautifulsoup4
+
+      - name: Run checker
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+        run: python withyou_gh.py
+
+      - name: Save state
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add seen.json
+            git commit -m "chore: update seen.json"
+            git push
+          fi
