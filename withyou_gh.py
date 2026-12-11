@@ -113,7 +113,7 @@ def save_seen(seen: set[str]):
 def main():
     jobs = fetch_jobs()
     if not jobs:
-        print("파싱된 공고 0건 - 페이지 텍스트 일부와 ROW_RE 패턴 확인 필요")
+        print("페이지 텍스트 뒷부분:", text[1500:4500])
         raise SystemExit(1)
 
     print(f"파싱된 공고 {len(jobs)}건")
