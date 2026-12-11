@@ -56,7 +56,7 @@ def fetch_jobs():
         })
 
     if not jobs:
-        print("페이지 텍스트 일부:", text[:800])
+        print("페이지 텍스트 뒷부분:", text[1500:4500])
     return jobs
 
 
