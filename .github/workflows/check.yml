@@ -29,7 +29,7 @@ jobs:
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: python withyou_gh.py
 
-      - name: Save state
+     - name: Save state
         run: |
           if [ -n "$(git status --porcelain)" ]; then
             git config user.name "github-actions[bot]"
@@ -37,5 +37,5 @@ jobs:
             git pull --rebase origin main
             git add seen.json
             git commit -m "chore: update seen.json"
-            git push
+            git push || (git pull --rebase origin main && git push)
           fi
