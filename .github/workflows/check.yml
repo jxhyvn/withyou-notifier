@@ -2,51 +2,34 @@ name: withyou-check
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "3-58/5 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: withyou-check-main
+  group: withyou
   cancel-in-progress: false
 
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 8
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-
-      - name: Install dependencies
-        run: pip install --disable-pip-version-check requests beautifulsoup4
-
+          python-version: "3.12"
+      - run: pip install requests beautifulsoup4
       - name: Run checker
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: python withyou_gh.py
-
       - name: Save state
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add seen.json
-          if git diff --cached --quiet; then
-            echo "seen.json 변경 없음"
-            exit 0
-          fi
-
-          git commit -m "chore: update seen.json"
-          git fetch origin main
-          git reset --soft origin/main
-          git commit -m "chore: update seen.json"
-          git push origin HEAD:main
+          git config user.name "bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add seen.json || true
+          git diff --cached --quiet || (git commit -m "update seen" && git pull --rebase && git push)
