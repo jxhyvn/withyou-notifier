@@ -53,10 +53,10 @@ def extract_role_name(detail: str) -> str:
     return re.sub(r"\s+", " ", first_part) if first_part else TARGET_KEYWORD
 
 
-def fetch_jobs():
-    resp = requests.get(URL, headers=HEADERS, timeout=30)
+def fetch_jobs() -> list[dict]:
+    resp = requests.get(URL, headers=HEADERS, timeout=20)
     resp.raise_for_status()
-    resp.encoding = resp.apparent_encoding
+    resp.encoding = resp.apparent_encoding or "utf-8"
 
     soup = BeautifulSoup(resp.text, "html.parser")
     for tag in soup(["script", "style"]):
@@ -65,14 +65,14 @@ def fetch_jobs():
     text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
 
     jobs = []
-    for date, detail, count, hotel, wage, mileage in ROW_RE.findall(text):
+    for date, detail, count, hotel, _wage, _mileage in ROW_RE.findall(text):
         date = date.strip()
         detail = detail.strip()
         hotel = hotel.strip()
-        count = f"{count.strip()}명"
-        work_time = extract_role_name_time = extract_work_time(detail)
+        count_str = f"{count.strip()}명"
+        work_time = extract_work_time(detail)
         role_name = extract_role_name(detail)
-        display_line = f"{hotel} - {role_name}/{work_time}/{count}"
+        display_line = f"{hotel} - {role_name}/{work_time}/{count_str}"
 
         jobs.append({
             "key": f"{date}|{display_line}",
@@ -108,14 +108,14 @@ def load_seen() -> set[str]:
     return set(data) if isinstance(data, list) else set()
 
 
-def save_seen(seen: set[str]):
+def save_seen(seen: set[str]) -> None:
     STATE_FILE.write_text(
-        json.dumps(sorted(seen), ensure_ascii=False, indent=2),
+        json.dumps(sorted(seen), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 
 
-def send_telegram(chat_id: str, message: str):
+def send_telegram(chat_id: str, message: str) -> None:
     for i in range(0, len(message), 3800):
         chunk = message[i:i + 3800]
         res = requests.post(
@@ -125,12 +125,12 @@ def send_telegram(chat_id: str, message: str):
                 "text": chunk,
                 "disable_web_page_preview": True,
             },
-            timeout=20,
+            timeout=15,
         )
         res.raise_for_status()
 
 
-def check_new_jobs_reply(chat_id: str):
+def check_new_jobs_reply(chat_id: str) -> None:
     jobs = fetch_jobs()
     if not jobs:
         send_telegram(chat_id, "공고 목록을 불러오지 못했거나 파싱된 공고가 0건입니다.")
@@ -140,7 +140,7 @@ def check_new_jobs_reply(chat_id: str):
 
     if not STATE_FILE.exists():
         save_seen(current_keys)
-        send_telegram(chat_id, f"기존 공고 {len(current_keys)}건을 기준선으로 저장했습니다. 다음부터 새 공고를 알려드립니다.")
+        send_telegram(chat_id, f"기존 공고 {len(current_keys)}건을 기준선으로 저장했습니다.")
         return
 
     seen = load_seen()
@@ -152,11 +152,12 @@ def check_new_jobs_reply(chat_id: str):
     else:
         send_telegram(chat_id, "새로운 공고가 없습니다.")
 
-    if current_keys - seen:
-        save_seen(seen | current_keys)
+    merged = seen | current_keys
+    if merged != seen:
+        save_seen(merged)
 
 
-def run_loop():
+def run_loop() -> None:
     offset = None
     print("텔레그램 /check 명령 대기 시작...")
     while True:
