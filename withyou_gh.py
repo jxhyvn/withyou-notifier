@@ -1,165 +1,126 @@
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import requests
 from bs4 import BeautifulSoup
 
-URL = "https://www.with-you.kr/day.php?fs_area=&fs_hotel=45&frdate=&todate=&stx="
+URL = "https://www.with-you.kr/?fs_area=&fs_hotel=45&frdate=&todate=&stx="
 TG_TOKEN = os.environ["TG_TOKEN"]
 TG_CHAT_ID = os.environ["TG_CHAT_ID"]
 STATE_FILE = Path("seen.json")
-
-# 이 조건이 포함된 공고만 알림 발송
-TARGET_KEYWORD = "에볼루션(뷔페) 홀서빙"
-MAX_SHOW = 30
+KEYWORDS = []      # 예: ["그랜드하얏트", "연회서빙"]  (비우면 전부 알림)
+MAX_SHOW = 30      # 한 번에 알림 메시지에 보여줄 최대 공고 수
+RUN_SECONDS = 270  # 한 번 실행에서 확인을 반복할 시간(초)
+INTERVAL_SEC = 30  # 확인 주기(초)
 
 HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
-        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
-        "Mobile/15E148 Safari/604.1"
-    ),
+    "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
     "Accept-Language": "ko-KR,ko;q=0.9",
 }
 
+# 날짜 / 호텔+업무 내용 / 시급 / 마일리지 / 모집인원
 ROW_RE = re.compile(
-    r"(\d{4}-\d{2}-\d{2})\s+"
+    r"(\d{4}-\d{2}-\d{2})(?:\s*\([월화수목금토일]\))?\s+"
     r"(.+?)\s+"
-    r"(\d+)\s*명\s+"
-    r"(.+?)\s+"
-    r"([\d,]+원)\s+"
-    r"(\d+P)"
+    r"([\d,]+\s*\([^)]*\))\s+"
+    r"(\d+)\s+(\d+)\s*명"
 )
-
-TIME_RE = re.compile(r"\b\d{1,2}:\d{2}\s*~\s*\d{1,2}:\d{2}\b")
-
-
-def extract_work_time(detail: str) -> str:
-    match = TIME_RE.search(detail)
-    if match:
-        return re.sub(r"\s+", "", match.group(0))
-    parts = [p.strip() for p in detail.split("/") if p.strip()]
-    return parts[1] if len(parts) > 1 else "시간미기재"
-
-
-def extract_role_name(detail: str) -> str:
-    before_time = TIME_RE.split(detail)[0].strip(" /|-")
-    if before_time:
-        return re.sub(r"\s+", " ", before_time)
-    first_part = detail.split("/")[0].strip()
-    return re.sub(r"\s+", " ", first_part) if first_part else TARGET_KEYWORD
 
 
 def fetch_jobs():
-    resp = requests.get(URL, headers=HEADERS, timeout=30)
-    print(f"HTTP {resp.status_code}, 길이 {len(resp.text)}")
-    resp.raise_for_status()
-    resp.encoding = resp.apparent_encoding
-
-    soup = BeautifulSoup(resp.text, "html.parser")
-    for tag in soup(["script", "style"]):
-        tag.decompose()
-
+    r = requests.get(URL, headers=HEADERS, timeout=30)
+    print("HTTP", r.status_code, "길이", len(r.text))
+    r.raise_for_status()
+    r.encoding = r.apparent_encoding
+    soup = BeautifulSoup(r.text, "html.parser")
+    for t in soup(["script", "style"]):
+        t.decompose()
     text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
 
     jobs = []
-    for date, detail, count, hotel, wage, mileage in ROW_RE.findall(text):
-        date = date.strip()
-        detail = detail.strip()
-        hotel = hotel.strip()
-        count = f"{count.strip()}명"
-        work_time = extract_work_time(detail)
-        role_name = extract_role_name(detail)
-        display_line = f"{hotel} - {role_name}/{work_time}/{count}"
-
+    for date, title, wage, mileage, count in ROW_RE.findall(text):
         jobs.append({
-            "key": f"{date}|{display_line}",
-            "date": date,
-            "detail": detail,
-            "display_line": display_line,
+            "key": f"{date}|{title}",
+            "date": date, "title": title,
+            "wage": wage, "count": count,
         })
-
     if not jobs:
-        print("페이지 텍스트 뒷부분:", text[1000:4500])
+        print("페이지 앞부분:", text[:500])
     return jobs
 
 
-def send_telegram(message: str):
-    for i in range(0, len(message), 3800):
-        chunk = message[i:i + 3800]
-        res = requests.post(
+def send(text):
+    for i in range(0, len(text), 3800):
+        requests.post(
             f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-            data={
-                "chat_id": TG_CHAT_ID,
-                "text": chunk,
-                "disable_web_page_preview": True,
-            },
+            data={"chat_id": TG_CHAT_ID, "text": text[i:i + 3800],
+                  "disable_web_page_preview": True},
             timeout=20,
         )
-        res.raise_for_status()
 
 
-def matches_target(job: dict) -> bool:
-    return TARGET_KEYWORD in job["detail"]
+def matches(job):
+    if not KEYWORDS:
+        return True
+    return any(k in job["title"] for k in KEYWORDS)
 
 
-def format_jobs(jobs: list[dict]) -> str:
+def format_jobs(jobs):
     lines = [f"🆕 새 공고 {len(jobs)}건", ""]
-    for job in jobs[:MAX_SHOW]:
-        lines.extend([
-            f"📅 {job['date']}",
-            f"   {job['display_line']}",
-            "",
-        ])
+    for j in jobs[:MAX_SHOW]:
+        lines += [f"📅 {j['date']}", f"   {j['title']}",
+                  f"   💰 {j['wage']} / 👥 {j['count']}명", ""]
     if len(jobs) > MAX_SHOW:
-        lines.extend([f"...외 {len(jobs) - MAX_SHOW}건", ""])
+        lines += [f"...외 {len(jobs) - MAX_SHOW}건", ""]
     lines.append(URL)
     return "\n".join(lines)
 
 
-def load_seen() -> set[str]:
+def check_once():
+    jobs = fetch_jobs()
+    if not jobs:
+        print("파싱된 공고 0건 - 사이트 구조 확인 필요")
+        return False
+    print(f"공고 {len(jobs)}건 확인")
+
+    current = {j["key"] for j in jobs}
+
+    # 첫 실행: 알림 없이 현재 공고만 저장
     if not STATE_FILE.exists():
-        return set()
-    data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-    return set(data) if isinstance(data, list) else set()
+        STATE_FILE.write_text(json.dumps(sorted(current), ensure_ascii=False), encoding="utf-8")
+        print(f"첫 실행: {len(current)}건 저장")
+        return True
 
+    seen = set(json.loads(STATE_FILE.read_text(encoding="utf-8")))
+    new = [j for j in jobs if j["key"] not in seen and matches(j)]
+    if new:
+        new.sort(key=lambda j: (j["date"], j["title"]))
+        send(format_jobs(new))
+        print(f"새 공고 {len(new)}건 알림 전송")
+    else:
+        print("새 공고 없음")
 
-def save_seen(seen: set[str]):
-    STATE_FILE.write_text(
-        json.dumps(sorted(seen), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    if current - seen:
+        STATE_FILE.write_text(json.dumps(sorted(seen | current), ensure_ascii=False), encoding="utf-8")
+    return True
 
 
 def main():
-    jobs = fetch_jobs()
-    if not jobs:
-        print("파싱된 공고 0건 - 페이지 텍스트 뒷부분과 ROW_RE 패턴 확인 필요")
+    end = time.time() + RUN_SECONDS
+    ok_any = False
+    while True:
+        try:
+            ok_any = check_once() or ok_any
+        except Exception as e:
+            print("에러:", e)
+        if time.time() + INTERVAL_SEC >= end:
+            break
+        time.sleep(INTERVAL_SEC)
+    if not ok_any:
         raise SystemExit(1)
-
-    print(f"파싱된 공고 {len(jobs)}건")
-    current_keys = {j["key"] for j in jobs}
-
-    if not STATE_FILE.exists():
-        save_seen(current_keys)
-        print(f"최초 실행: 기존 공고 {len(current_keys)}건을 seen.json에 저장했습니다.")
-        return
-
-    seen = load_seen()
-    new_jobs = [j for j in jobs if j["key"] not in seen and matches_target(j)]
-
-    if new_jobs:
-        new_jobs.sort(key=lambda j: (j["date"], j["display_line"]))
-        send_telegram(format_jobs(new_jobs))
-        print(f"새 공고 {len(new_jobs)}건 텔레그램 발송 완료")
-    else:
-        print("조건에 맞는 새 공고 없음")
-
-    if current_keys - seen:
-        save_seen(seen | current_keys)
-        print("seen.json 업데이트 완료")
 
 
 if __name__ == "__main__":
