@@ -1,19 +1,20 @@
 from datetime import datetime
 import json
 import os
+from pathlib import Path
 import re
 import time
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import requests
 from bs4 import BeautifulSoup
+import requests
 
 URL = "https://www.with-you.kr/day.php?fs_area=&fs_hotel=45&frdate=&todate=&stx="
-TG_TOKEN = os.environ["TG_TOKEN"]
-TG_CHAT_ID = str(os.environ["TG_CHAT_ID"])
+TG_TOKEN = os.environ["TG_TOKEN"].strip()
+TG_CHAT_ID = str(os.environ["TG_CHAT_ID"]).strip()
 STATE_FILE = Path(os.environ.get("STATE_FILE", "seen_railway.json"))
 POLL_INTERVAL_SEC = int(os.environ.get("INTERVAL_SEC", "20"))
+TEST_NOTIFY = os.environ.get("TEST_NOTIFY", "").strip() == "1"
 KST = ZoneInfo("Asia/Seoul")
 
 TARGET_KEYWORD = "에볼루션(뷔페) 홀서빙"
@@ -38,6 +39,10 @@ ROW_RE = re.compile(
     r"(\d+P)"
 )
 TIME_RE = re.compile(r"\b\d{1,2}:\d{2}\s*~\s*\d{1,2}:\d{2}\b")
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
 
 
 def now_kst() -> str:
@@ -79,12 +84,14 @@ def fetch_jobs(session: requests.Session) -> list[dict]:
         work_time = extract_work_time(detail)
         role_name = extract_role_name(detail)
         display_line = f"{hotel} - {role_name}/{work_time}/{count_str}"
-        jobs.append({
-            "key": f"{date}|{display_line}",
-            "date": date,
-            "detail": detail,
-            "display_line": display_line,
-        })
+        jobs.append(
+            {
+                "key": f"{date}|{display_line}",
+                "date": date,
+                "detail": detail,
+                "display_line": display_line,
+            }
+        )
     return jobs
 
 
@@ -107,7 +114,7 @@ def save_seen(seen: set[str]) -> None:
 
 def send_telegram(session: requests.Session, message: str) -> None:
     for i in range(0, len(message), 3800):
-        chunk = message[i:i + 3800]
+        chunk = message[i : i + 3800]
         res = session.post(
             f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
             data={
@@ -117,13 +124,14 @@ def send_telegram(session: requests.Session, message: str) -> None:
             },
             timeout=10,
         )
+        log(f"[{now_kst()}] [TG] status={res.status_code} body={res.text[:300]}")
         res.raise_for_status()
 
 
 def format_jobs(jobs: list[dict], detected_at: str) -> str:
     lines = [
         f"🆕 새 공고 {len(jobs)}건",
-        f"🕒 감지 시각(KST): {detected_at}",
+        f"🕒 발견 시각(KST): {detected_at}",
         "",
     ]
     for job in jobs[:MAX_SHOW]:
@@ -134,28 +142,46 @@ def format_jobs(jobs: list[dict], detected_at: str) -> str:
     return "\n".join(lines)
 
 
+def send_test_notification(session: requests.Session) -> None:
+    detected_at = now_kst()
+    sample_jobs = [
+        {
+            "date": detected_at[:10],
+            "display_line": f"호텔 45 - {TARGET_KEYWORD}/09:00~15:00/2명",
+        }
+    ]
+    msg = format_jobs(sample_jobs, detected_at).replace(
+        "🆕 새 공고 1건",
+        "🧪 [테스트] 새 공고 1건",
+        1,
+    )
+    send_telegram(session, msg)
+    log(f"[{detected_at}] 테스트 알림 발송 완료")
+
+
 def check_once(session: requests.Session) -> None:
     jobs = fetch_jobs(session)
     if not jobs:
-        print(f"[{now_kst()}] 파싱 0건 (기준선 유지)")
+        log(f"[{now_kst()}] 파싱 0건 (기준선 유지)")
         return
 
     current_keys = {j["key"] for j in jobs}
     if not STATE_FILE.exists():
         save_seen(current_keys)
-        print(f"[{now_kst()}] 최초 기준선 저장: {len(current_keys)}건")
+        log(f"[{now_kst()}] 최초 기준선 저장: {len(current_keys)}건")
         return
 
     seen = load_seen()
     new_jobs = [
-        j for j in jobs
+        j
+        for j in jobs
         if j["key"] not in seen and TARGET_KEYWORD in j["detail"]
     ]
     if new_jobs:
         detected_at = now_kst()
         new_jobs.sort(key=lambda j: (j["date"], j["display_line"]))
         send_telegram(session, format_jobs(new_jobs, detected_at))
-        print(f"[{detected_at}] 새 공고 {len(new_jobs)}건 발송")
+        log(f"[{detected_at}] 새 공고 {len(new_jobs)}건 발송")
 
     merged = seen | current_keys
     if merged != seen:
@@ -165,8 +191,14 @@ def check_once(session: requests.Session) -> None:
 def main() -> None:
     fail_count = 0
     backoff = 0
-    print(f"[{now_kst()}] 서버 모드 시작 (주기 {POLL_INTERVAL_SEC}초)")
+    log(f"[{now_kst()}] 서버 모드 시작 (주기 {POLL_INTERVAL_SEC}초)")
     with requests.Session() as session:
+        if TEST_NOTIFY:
+            try:
+                send_test_notification(session)
+            except Exception as e:
+                log(f"[{now_kst()}] 테스트 알림 실패: {e}")
+
         while True:
             try:
                 check_once(session)
@@ -175,12 +207,12 @@ def main() -> None:
             except Exception as e:
                 fail_count += 1
                 backoff = min(backoff * 2 + 5 if backoff else 5, 60)
-                print(f"[{now_kst()}] 오류({backoff}초 후 재시도): {e}")
+                log(f"[{now_kst()}] 오류({backoff}초 후 재시도): {e}")
                 if fail_count == 30:
                     try:
                         send_telegram(
                             session,
-                            f"⚠️ 사이트 조회 30회 연속 실패 ({now_kst()})",
+                            f"⚠️ 사이트 조회 30회 연속 실패 ({now_kst()} KST)",
                         )
                     except Exception:
                         pass
