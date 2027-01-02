@@ -20,6 +20,9 @@ KST = ZoneInfo("Asia/Seoul")
 TARGET_KEYWORD = "에볼루션(뷔페) 홀서빙"
 MAX_SHOW = 30
 
+# 연결 타임아웃 5초, 읽기 타임아웃 20초
+REQUEST_TIMEOUT = (5, 20)
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
@@ -28,6 +31,7 @@ HEADERS = {
     ),
     "Accept-Language": "ko-KR,ko;q=0.9",
     "Cache-Control": "no-cache",
+    "Connection": "close",  # 끊어진 재사용 소켓으로 인한 RemoteDisconnected 방지
 }
 
 ROW_RE = re.compile(
@@ -66,7 +70,7 @@ def extract_role_name(detail: str) -> str:
 
 
 def fetch_jobs(session: requests.Session) -> list[dict]:
-    resp = session.get(URL, headers=HEADERS, timeout=12)
+    resp = session.get(URL, headers=HEADERS, timeout=REQUEST_TIMEOUT)
     resp.raise_for_status()
     resp.encoding = resp.apparent_encoding or "utf-8"
 
@@ -122,7 +126,7 @@ def send_telegram(session: requests.Session, message: str) -> None:
                 "text": chunk,
                 "disable_web_page_preview": True,
             },
-            timeout=10,
+            timeout=(5, 10),
         )
         log(f"[{now_kst()}] [TG] status={res.status_code} body={res.text[:300]}")
         res.raise_for_status()
@@ -192,33 +196,42 @@ def main() -> None:
     fail_count = 0
     backoff = 0
     log(f"[{now_kst()}] 서버 모드 시작 (주기 {POLL_INTERVAL_SEC}초)")
-    with requests.Session() as session:
-        if TEST_NOTIFY:
-            try:
-                send_test_notification(session)
-            except Exception as e:
-                log(f"[{now_kst()}] 테스트 알림 실패: {e}")
+    session = requests.Session()
 
-        while True:
+    if TEST_NOTIFY:
+        try:
+            send_test_notification(session)
+        except Exception as e:
+            log(f"[{now_kst()}] 테스트 알림 실패: {e}")
+
+    while True:
+        try:
+            check_once(session)
+            fail_count = 0
+            backoff = 0
+        except Exception as e:
+            fail_count += 1
+            backoff = min(backoff * 2 + 5 if backoff else 5, 60)
+            log(f"[{now_kst()}] 오류({backoff}초 후 재시도): {e}")
+
+            # 오류 발생 시 기존 세션을 닫고 새로 생성하여 꼬인 소켓 초기화
             try:
-                check_once(session)
-                fail_count = 0
-                backoff = 0
-            except Exception as e:
-                fail_count += 1
-                backoff = min(backoff * 2 + 5 if backoff else 5, 60)
-                log(f"[{now_kst()}] 오류({backoff}초 후 재시도): {e}")
-                if fail_count == 30:
-                    try:
-                        send_telegram(
-                            session,
-                            f"⚠️ 사이트 조회 30회 연속 실패 ({now_kst()} KST)",
-                        )
-                    except Exception:
-                        pass
-                time.sleep(backoff)
-                continue
-            time.sleep(POLL_INTERVAL_SEC)
+                session.close()
+            except Exception:
+                pass
+            session = requests.Session()
+
+            if fail_count == 30:
+                try:
+                    send_telegram(
+                        session,
+                        f"⚠️ 사이트 조회 30회 연속 실패 ({now_kst()} KST)",
+                    )
+                except Exception:
+                    pass
+            time.sleep(backoff)
+            continue
+        time.sleep(POLL_INTERVAL_SEC)
 
 
 if __name__ == "__main__":
